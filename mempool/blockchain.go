@@ -175,13 +175,14 @@ func (b *Blockchain) SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) even
 	return b.chainHeadFeed.Subscribe(ch)
 }
 
-// NotifyNewBlock sends a chain head event when a new block is finalized.
-// It always refreshes the latest context, but emits at most one chain head
-// event per committed height, so it is safe to drive from both EndBlock and
-// the event bus goroutine. Both drivers observe the same committed height:
-// EndBlock of block N runs before N is committed, so it sees N-1, the height
-// the event bus goroutine already notified after the previous commit.
-func (b *Blockchain) NotifyNewBlock() {
+// NotifyNewBlock sends a chain head event when a new block is finalized,
+// reporting whether it did. It always refreshes the latest context, but emits
+// at most one chain head event per committed height, so it is safe to drive
+// from both EndBlock and the event bus goroutine. Both drivers observe the
+// same committed height: EndBlock of block N runs before N is committed, so it
+// sees N-1, the height the event bus goroutine already notified after the
+// previous commit.
+func (b *Blockchain) NotifyNewBlock() bool {
 	b.notifyMu.Lock()
 	defer b.notifyMu.Unlock()
 
@@ -190,13 +191,13 @@ func (b *Blockchain) NotifyNewBlock() {
 		// Logged at error: a persistent failure here stops latestCtx advancing.
 		b.logger.Error("failed to refresh latest context", "error", err)
 		b.setLatestContext(sdk.Context{})
-		return
+		return false
 	}
 	b.setLatestContext(latestCtx)
 
 	height := latestCtx.BlockHeight()
 	if height <= b.lastNotifiedHeight {
-		return // already notified for this height
+		return false // already notified for this height
 	}
 
 	header := b.CurrentBlock()
@@ -212,6 +213,7 @@ func (b *Blockchain) NotifyNewBlock() {
 	b.chainHeadFeed.Send(core.ChainHeadEvent{Header: header})
 
 	b.logger.Debug("chain head event sent to feed")
+	return true
 }
 
 // StateAt returns the StateDB object for a given block hash.
