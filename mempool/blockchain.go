@@ -178,13 +178,25 @@ func (b *Blockchain) SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) even
 // NotifyNewBlock sends a chain head event when a new block is finalized,
 // reporting whether it did. It always refreshes the latest context, but emits
 // at most one chain head event per committed height, so it is safe to drive
-// from both EndBlock and the event bus goroutine. Both drivers observe the
-// same committed height: EndBlock of block N runs before N is committed, so it
-// sees N-1, the height the event bus goroutine already notified after the
-// previous commit.
+// from both EndBlock and the event bus goroutine.
 func (b *Blockchain) NotifyNewBlock() bool {
+	return b.NotifyNewBlockAt(0)
+}
+
+// NotifyNewBlockAt is NotifyNewBlock for drivers that know which height just
+// committed: a height already notified returns early instead of re-pinning the
+// same committed version. The skip is safe because both drivers observe the
+// same committed height -- EndBlock of block N runs before N is committed, so
+// it sees N-1, the height the event bus goroutine already notified after the
+// previous commit. A committedHeight of 0 means unknown and always falls
+// through to the refresh.
+func (b *Blockchain) NotifyNewBlockAt(committedHeight int64) bool {
 	b.notifyMu.Lock()
 	defer b.notifyMu.Unlock()
+
+	if committedHeight > 0 && committedHeight <= b.lastNotifiedHeight {
+		return false
+	}
 
 	latestCtx, err := b.newLatestContext()
 	if err != nil {
