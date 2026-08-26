@@ -2,6 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/signal"
+	"syscall"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -92,43 +96,28 @@ func StartJSONRPC(
 		WriteTimeout:      config.JSONRPC.HTTPTimeout,
 		IdleTimeout:       config.JSONRPC.HTTPIdleTimeout,
 	}
-	httpSrvDone := make(chan struct{}, 1)
 
 	ln, err := Listen(httpSrv.Addr, config)
 	if err != nil {
 		return nil, err
 	}
 
-	g.Go(func() error {
-		srvCtx.Logger.Info("Starting JSON-RPC server", "address", config.JSONRPC.Address)
-		errCh := make(chan error)
-		go func() {
-			errCh <- httpSrv.Serve(ln)
-		}()
-
-		// Start a blocking select to wait for an indication to stop the server or that
-		// the server failed to start properly.
-		select {
-		case <-ctx.Done():
-			// The calling process canceled or closed the provided context, so we must
-			// gracefully stop the JSON-RPC server.
-			logger.Info("stopping JSON-RPC server...", "address", config.JSONRPC.Address, "timeout", shutdownTimeout)
-			ctxShutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-			defer cancel()
-			if err := httpSrv.Shutdown(ctxShutdown); err != nil {
-				logger.Error("failed to shutdown JSON-RPC server", "error", err.Error())
-			}
-			return nil
-		case err := <-errCh:
-			if err == http.ErrServerClosed {
-				close(httpSrvDone)
-				return nil
-			}
-
+	srvCtx.Logger.Info("Starting JSON-RPC server", "address", config.JSONRPC.Address)
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			srvCtx.Logger.Error("failed to start JSON-RPC server", "error", err.Error())
-			return err
 		}
-	})
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		logger.Info("stopping JSON-RPC server on signal...", "address", config.JSONRPC.Address)
+		ctxShutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctxShutdown)
+	}()
 
 	srvCtx.Logger.Info("Starting JSON WebSocket server", "address", config.JSONRPC.WsAddress)
 

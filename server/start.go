@@ -653,9 +653,9 @@ func startAPIServer(
 		})
 	}
 
-	g.Go(func() error {
-		return apiSrv.Start(ctx, svrCfg)
-	})
+	go func() {
+		_ = apiSrv.Start(context.Background(), svrCfg)
+	}()
 }
 
 // GenDocProvider returns a function which returns the genesis doc from the genesis file.
