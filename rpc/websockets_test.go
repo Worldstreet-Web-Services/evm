@@ -77,6 +77,35 @@ func TestCheckOrigin(t *testing.T) {
 			expected:       false,
 		},
 		{
+			// Regression: a node configured with its OWN public host rejects every
+			// browser, because the Origin header carries the page's host, not the
+			// node's. Non-browser clients send no Origin and still connect, which is
+			// why this misconfiguration is invisible outside a browser.
+			name:           "node's own host as allowed origin - rejects browser page origin",
+			allowedOrigins: []string{"evm-ws.example-node.io"},
+			requestOrigin:  "http://localhost:3000",
+			expected:       false,
+		},
+		{
+			name:           "node's own host as allowed origin - still accepts empty Origin",
+			allowedOrigins: []string{"evm-ws.example-node.io"},
+			requestOrigin:  "",
+			expected:       true,
+		},
+		{
+			// Matching is host-only: a non-default port must not affect the result.
+			name:           "allowed host with non-default port - should accept",
+			allowedOrigins: []string{"localhost"},
+			requestOrigin:  "http://localhost:3000",
+			expected:       true,
+		},
+		{
+			name:           "wildcard - should accept arbitrary LAN origin",
+			allowedOrigins: []string{"*"},
+			requestOrigin:  "http://192.168.0.166:3000",
+			expected:       true,
+		},
+		{
 			name:           "allowed origin - should accept",
 			allowedOrigins: []string{"localhost", "127.0.0.1", "example.com"},
 			requestOrigin:  "https://example.com",

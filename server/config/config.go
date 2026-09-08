@@ -261,7 +261,9 @@ type JSONRPCConfig struct {
 	EnableIndexer bool `mapstructure:"enable-indexer"`
 	// MetricsAddress defines the metrics server to listen on
 	MetricsAddress string `mapstructure:"metrics-address"`
-	// WSOrigins defines the allowed origins for WebSocket connections
+	// WSOrigins defines the browser page origins allowed to open WebSocket connections.
+	// Matched host-only against the request's Origin header (scheme and port ignored);
+	// "*" allows any origin. This is the frontend's host, not this node's own address.
 	WSOrigins []string `mapstructure:"ws-origins"`
 	// EnableProfiling enables the profiling in the `debug` namespace. SHOULD NOT be used on public tracing nodes
 	EnableProfiling bool `mapstructure:"enable-profiling"`
