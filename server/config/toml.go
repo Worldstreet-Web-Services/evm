@@ -97,6 +97,10 @@ feehistory-cap = {{ .JSONRPC.FeeHistoryCap }}
 logs-cap = {{ .JSONRPC.LogsCap }}
 
 # BlockRangeCap defines the max block range allowed for 'eth_getLogs' query.
+# Queries spanning a wider range are rejected, so clients reading a contract's full
+# history must split the range into chunks of at most this many blocks. Keep this in
+# mind when publishing developer docs: the limit is a hard error, not a truncation.
+# Set to 0 to disable the limit (not recommended on public endpoints).
 block-range-cap = {{ .JSONRPC.BlockRangeCap }}
 
 # HTTPTimeout is the read/write timeout of http json-rpc server.
