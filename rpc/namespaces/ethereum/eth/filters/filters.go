@@ -166,7 +166,11 @@ func (f *Filter) Logs(_ context.Context, logLimit int, blockLimit int64) (logs [
 	}
 
 	if blockLimit > 0 && to-from > uint64(blockLimit) {
-		return nil, fmt.Errorf("maximum [from, to] blocks distance: %d", blockLimit)
+		return nil, fmt.Errorf(
+			"maximum [from, to] blocks distance: %d (requested %d: blocks %d-%d); "+
+				"split the query into ranges of at most %d blocks",
+			blockLimit, to-from, from, to, blockLimit,
+		)
 	}
 
 	for height := from; height <= to; height++ {
