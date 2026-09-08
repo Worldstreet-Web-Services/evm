@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -92,6 +93,8 @@ func NewWebsocketsServer(clientCtx client.Context, logger log.Logger, stream *st
 }
 
 func (s *websocketsServer) Start() {
+	s.warnOnBrowserHostileOrigins()
+
 	ws := mux.NewRouter()
 	ws.Handle("/", s)
 
@@ -176,8 +179,46 @@ func (s *websocketsServer) checkOrigin(r *http.Request) bool {
 		}
 	}
 
-	s.logger.Debug("websocket connection rejected: origin not allowed", "origin", sanitizedOrigin, "allowed", s.allowedOrigins)
+	s.logger.Info(
+		"websocket connection rejected: origin not allowed; "+
+			"json-rpc.ws-origins must list the browser page's host (scheme and port are ignored), or \"*\" to allow any",
+		"origin", sanitizedOrigin,
+		"allowed", s.allowedOrigins,
+	)
 	return false
+}
+
+// warnOnBrowserHostileOrigins logs a warning for ws-origins values that reject every
+// browser while still allowing non-browser clients (curl, cast, Node), which makes the
+// misconfiguration invisible to any test written outside a browser.
+func (s *websocketsServer) warnOnBrowserHostileOrigins() {
+	if len(s.allowedOrigins) == 0 {
+		s.logger.Error(
+			"json-rpc.ws-origins is empty: ALL websocket connections will be rejected, " +
+				"including non-browser clients",
+		)
+		return
+	}
+
+	// The Origin header carries the host of the page opening the connection. Listing this
+	// node's own listen address instead is a common mistake and blocks every browser.
+	wsHost, _, err := net.SplitHostPort(s.wsAddr)
+	if err != nil {
+		wsHost = s.wsAddr
+	}
+	for _, o := range s.allowedOrigins {
+		if o == "*" {
+			return
+		}
+		if wsHost != "" && o == wsHost {
+			s.logger.Error(
+				"json-rpc.ws-origins appears to list this node's own address; the Origin header "+
+					"carries the browser page's host, so this rejects every browser while curl and "+
+					"other non-browser clients still connect",
+				"origin_entry", o,
+			)
+		}
+	}
 }
 
 func (s *websocketsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {

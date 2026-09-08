@@ -68,6 +68,13 @@ address = "{{ .JSONRPC.Address }}"
 ws-address = "{{ .JSONRPC.WsAddress }}"
 
 # WSOrigins defines the allowed origins for WebSocket connections.
+# These are matched against the HOST of the browser page's Origin header, not this
+# node's own address. Setting this to the node's public hostname blocks every browser,
+# since a browser always sends the origin of the page making the connection.
+# Matching is host-only: scheme and port are ignored, so "localhost" covers
+# http://localhost:3000 and https://localhost. Use "*" to allow any origin.
+# Non-browser clients (curl, cast, Node scripts) send no Origin header and are always
+# allowed, so a misconfiguration here is only visible when testing from a browser.
 # Example: ["localhost", "127.0.0.1", "myapp.example.com"]
 ws-origins = [{{range $index, $elmt := .JSONRPC.WSOrigins}}{{if $index}}, {{end}}"{{$elmt}}"{{end}}]
 
