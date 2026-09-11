@@ -3,6 +3,7 @@ package types
 import (
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -150,6 +151,8 @@ func TestDefaultPreinstalls_Validate(t *testing.T) {
 		t.Run(preinstall.Name, func(t *testing.T) {
 			err := preinstall.Validate()
 			require.NoError(t, err, "DefaultPreinstalls[%d] (%s) should be valid", i, preinstall.Name)
+			require.Equal(t, common.HexToAddress(preinstall.Address).Hex(), preinstall.Address,
+				"DefaultPreinstalls[%d] (%s) address should be in EIP-55 checksummed form", i, preinstall.Name)
 		})
 	}
 }

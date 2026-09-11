@@ -230,3 +230,95 @@ func (suite *GenesisTestSuite) TestValidateGenesis() {
 		})
 	}
 }
+
+// TestValidateGenesisAddressCase checks that Validate compares addresses in
+// canonical form, so that spellings differing only in letter case (e.g. a
+// lowercase hand-written address vs. the EIP-55 checksummed form written by
+// ExportGenesis) are recognised as the same address.
+func (suite *GenesisTestSuite) TestValidateGenesisAddressCase() {
+	const (
+		create2Lower    = "0x4e59b44847b379578588920ca78fbf26c0b4956c"
+		create2Checksum = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
+		create2Code     = "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
+	)
+	suite.Require().Equal(create2Checksum, common.HexToAddress(create2Lower).Hex())
+
+	testCases := []struct {
+		name        string
+		genState    *GenesisState
+		errContains string
+	}{
+		{
+			name: "pass - distinct addresses in mixed case",
+			genState: &GenesisState{
+				Accounts: []GenesisAccount{
+					{Address: suite.address, Code: suite.code},
+				},
+				Params: DefaultParams(),
+				Preinstalls: []Preinstall{
+					{Address: create2Lower, Code: create2Code},
+				},
+			},
+		},
+		{
+			name: "duplicated genesis account differing only in case",
+			genState: &GenesisState{
+				Accounts: []GenesisAccount{
+					{Address: create2Lower, Code: suite.code},
+					{Address: create2Checksum, Code: suite.code},
+				},
+				Params: DefaultParams(),
+			},
+			errContains: "duplicated genesis account",
+		},
+		{
+			name: "duplicated preinstall address differing only in case",
+			genState: &GenesisState{
+				Accounts: []GenesisAccount{},
+				Params:   DefaultParams(),
+				Preinstalls: []Preinstall{
+					{Address: create2Lower, Code: create2Code},
+					{Address: create2Checksum, Code: create2Code},
+				},
+			},
+			errContains: "duplicated preinstall address",
+		},
+		{
+			name: "lowercase preinstall conflicts with checksummed genesis account",
+			genState: &GenesisState{
+				Accounts: []GenesisAccount{
+					{Address: create2Checksum, Code: suite.code},
+				},
+				Params: DefaultParams(),
+				Preinstalls: []Preinstall{
+					{Address: create2Lower, Code: create2Code},
+				},
+			},
+			errContains: "conflicts with genesis account",
+		},
+		{
+			name: "checksummed preinstall conflicts with lowercase genesis account",
+			genState: &GenesisState{
+				Accounts: []GenesisAccount{
+					{Address: create2Lower, Code: suite.code},
+				},
+				Params: DefaultParams(),
+				Preinstalls: []Preinstall{
+					{Address: create2Checksum, Code: create2Code},
+				},
+			},
+			errContains: "conflicts with genesis account",
+		},
+	}
+
+	for _, tc := range testCases {
+		suite.Run(tc.name, func() {
+			err := tc.genState.Validate()
+			if tc.errContains == "" {
+				suite.Require().NoError(err, tc.name)
+			} else {
+				suite.Require().ErrorContains(err, tc.errContains, tc.name)
+			}
+		})
+	}
+}

@@ -3,6 +3,8 @@ package types
 import (
 	"fmt"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/cosmos/evm/utils"
 )
 
@@ -36,34 +38,41 @@ func NewGenesisState(params Params, accounts []GenesisAccount, preinstalls []Pre
 // Validate performs basic genesis state validation returning an error upon any
 // failure.
 func (gs GenesisState) Validate() error {
+	// Addresses are compared in their canonical (EIP-55 checksummed) form so
+	// that two spellings of the same address that differ only in letter case
+	// are treated as the same account. ExportGenesis writes checksummed
+	// addresses, while hand-written genesis files (and DefaultPreinstalls
+	// historically) may use lowercase.
 	seenAccounts := make(map[string]bool)
 	for _, acc := range gs.Accounts {
-		if seenAccounts[acc.Address] {
-			return fmt.Errorf("duplicated genesis account %s", acc.Address)
-		}
 		if err := acc.Validate(); err != nil {
 			return fmt.Errorf("invalid genesis account %s: %w", acc.Address, err)
 		}
-		seenAccounts[acc.Address] = true
+		canonical := common.HexToAddress(acc.Address).Hex()
+		if seenAccounts[canonical] {
+			return fmt.Errorf("duplicated genesis account %s", acc.Address)
+		}
+		seenAccounts[canonical] = true
 	}
 
 	// Validate preinstalls
 	seenPreinstalls := make(map[string]bool)
 	for _, preinstall := range gs.Preinstalls {
-		if seenPreinstalls[preinstall.Address] {
-			return fmt.Errorf("duplicated preinstall address %s", preinstall.Address)
-		}
 		if err := preinstall.Validate(); err != nil {
 			return fmt.Errorf("invalid preinstall %s: %w", preinstall.Address, err)
+		}
+		canonical := common.HexToAddress(preinstall.Address).Hex()
+		if seenPreinstalls[canonical] {
+			return fmt.Errorf("duplicated preinstall address %s", preinstall.Address)
 		}
 
 		// Check that preinstall address doesn't conflict with any genesis account
 		// Both genesis accounts and preinstalls use Ethereum hex addresses
-		if seenAccounts[preinstall.Address] {
-			return fmt.Errorf("preinstall address %s conflicts with genesis account %s", preinstall.Address, preinstall.Address)
+		if seenAccounts[canonical] {
+			return fmt.Errorf("preinstall address %s conflicts with genesis account %s", preinstall.Address, canonical)
 		}
 
-		seenPreinstalls[preinstall.Address] = true
+		seenPreinstalls[canonical] = true
 	}
 
 	return gs.Params.Validate()
