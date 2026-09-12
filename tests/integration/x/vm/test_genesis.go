@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -254,4 +256,104 @@ func (s *GenesisTestSuite) TestExportGenesis() {
 
 	// Since preinstalls gets exported as normal contracts, it should be empty on export genesis
 	s.Require().Empty(genState.Preinstalls)
+}
+
+// TestGenesisRoundTripWithPreinstalls verifies that a chain started with
+// preinstalls can be exported and re-imported, and that re-applying the
+// preinstalls to an export is rejected before it can panic InitGenesis.
+//
+// The unit network's genesis carries DefaultPreinstalls (see
+// evmd/genesis.go), so InitChain has already created their auth accounts and
+// code by the time this test runs. ExportGenesis writes them as ordinary
+// Accounts (in EIP-55 checksummed form) with an empty Preinstalls list; the
+// auth module exports the matching accounts separately.
+func (s *GenesisTestSuite) TestGenesisRoundTripWithPreinstalls() {
+	ctx := s.network.GetContext()
+	evmKeeper := s.network.App.GetEVMKeeper()
+	accountKeeper := s.network.App.GetAccountKeeper()
+
+	s.Require().NotEmpty(types.DefaultPreinstalls)
+	for _, preinstall := range types.DefaultPreinstalls {
+		addr := common.HexToAddress(preinstall.Address)
+		s.Require().NotNil(accountKeeper.GetAccount(ctx, addr.Bytes()), "preinstall %s has no account", preinstall.Name)
+		s.Require().Equal(
+			crypto.Keccak256Hash(common.FromHex(preinstall.Code)),
+			evmKeeper.GetCodeHash(ctx, addr),
+			"preinstall %s code hash", preinstall.Name,
+		)
+	}
+
+	exported := vm.ExportGenesis(ctx, evmKeeper)
+	s.Require().Empty(exported.Preinstalls, "preinstalls must be exported as ordinary accounts")
+	s.Require().NoError(exported.Validate())
+
+	exportedAddrs := make(map[string]bool, len(exported.Accounts))
+	for _, acc := range exported.Accounts {
+		exportedAddrs[common.HexToAddress(acc.Address).Hex()] = true
+	}
+	for _, preinstall := range types.DefaultPreinstalls {
+		s.Require().True(
+			exportedAddrs[common.HexToAddress(preinstall.Address).Hex()],
+			"preinstall %s missing from exported accounts", preinstall.Name,
+		)
+	}
+
+	configurator := types.NewEVMConfigurator()
+	configurator.ResetTestConfig()
+
+	// (a) Round trip: importing the export succeeds because the auth module
+	// already holds the accounts and Preinstalls is empty.
+	s.Require().NotPanics(func() {
+		_ = vm.InitGenesis(
+			ctx,
+			evmKeeper,
+			accountKeeper,
+			s.network.App.GetBankKeeper(),
+			*exported,
+			&sync.Once{},
+		)
+	})
+	for _, preinstall := range types.DefaultPreinstalls {
+		addr := common.HexToAddress(preinstall.Address)
+		expHash := crypto.Keccak256Hash(common.FromHex(preinstall.Code))
+		s.Require().Equal(expHash, evmKeeper.GetCodeHash(ctx, addr), "preinstall %s code hash after round trip", preinstall.Name)
+		s.Require().Equal(common.FromHex(preinstall.Code), evmKeeper.GetCode(ctx, expHash), "preinstall %s code after round trip", preinstall.Name)
+	}
+
+	// (b) Re-applying the preinstalls to an export (e.g. by re-running a
+	// genesis patch over an exported genesis) must be rejected by Validate,
+	// because InitGenesis would otherwise panic in AddPreinstalls on the
+	// account that already exists.
+	reapplied := *exported
+	reapplied.Preinstalls = types.DefaultPreinstalls
+	s.Require().ErrorContains(reapplied.Validate(), "conflicts with genesis account")
+
+	// The same must hold when the preinstall addresses are spelled in
+	// lowercase, which is how they appear in hand-written genesis files.
+	lowercased := make([]types.Preinstall, len(types.DefaultPreinstalls))
+	for i, preinstall := range types.DefaultPreinstalls {
+		lowercased[i] = preinstall
+		lowercased[i].Address = strings.ToLower(preinstall.Address)
+	}
+	reapplied.Preinstalls = lowercased
+	s.Require().ErrorContains(reapplied.Validate(), "conflicts with genesis account")
+
+	// And this is the panic Validate is protecting against. InitGenesis sets
+	// the EVM coin info before it reaches AddPreinstalls, so the test config
+	// has to be reset again to get past that guard.
+	configurator.ResetTestConfig()
+	var recovered interface{}
+	func() {
+		defer func() { recovered = recover() }()
+		_ = vm.InitGenesis(
+			ctx,
+			evmKeeper,
+			accountKeeper,
+			s.network.App.GetBankKeeper(),
+			reapplied,
+			&sync.Once{},
+		)
+	}()
+	s.Require().NotNil(recovered, "InitGenesis should panic when a preinstall account already exists")
+	s.Require().Contains(fmt.Sprint(recovered), "already has an account in account keeper")
 }
